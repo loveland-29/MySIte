@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import ts from 'typescript';
+import {readFileSync,readdirSync} from 'node:fs';
+import {DatabaseSync} from 'node:sqlite';
+const src=ts.transpileModule(readFileSync('lib/mfa.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
+const {base32,decode,totp,matchingStep,seal,openSecret}=await import('data:text/javascript;base64,'+Buffer.from(src).toString('base64'));
+const secret=base32(new TextEncoder().encode('12345678901234567890'));
+assert.equal(secret,'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ');
+assert.equal(new TextDecoder().decode(decode(secret)),'12345678901234567890');
+for(const [time,code] of [[59,'287082'],[1111111109,'081804'],[1111111111,'050471'],[1234567890,'005924'],[2000000000,'279037'],[20000000000,'353130']])assert.equal(await totp(secret,Math.floor(time/30)),code);
+assert.equal(await matchingStep(secret,'287082',59000),1);
+assert.equal(await matchingStep(secret,'287082',120000),null);
+assert.equal(await matchingStep(secret,'abc',59000),null);
+const key='ab'.repeat(32),a=await seal(secret,key,'alice'),b=await seal(secret,key,'alice');
+assert.notEqual(a,b);assert.ok(!a.includes(secret));assert.equal(await openSecret(a,key,'alice'),secret);
+await assert.rejects(openSecret(a,key,'bob'));await assert.rejects(openSecret(a,'cd'.repeat(32),'alice'));await assert.rejects(seal(secret,'bad','alice'));
+const db=new DatabaseSync(':memory:');db.exec('PRAGMA foreign_keys=ON');const migrations=readdirSync('drizzle').filter(x=>x.endsWith('.sql')).sort();for(const f of migrations)db.exec(readFileSync('drizzle/'+f,'utf8'));assert.equal(db.prepare('PRAGMA foreign_key_check').all().length,0);
+console.log('PASS: 17 crypto assertions; '+migrations.length+' migrations and foreign key check');
